@@ -176,14 +176,9 @@ async def job():
 
                 # Send alert immediately
                 msg = (
-                    f"🚀 *REAL-TIME DAILY BREAKOUT*\n\n"
-                    f"🔥 *{symbol}*\n"
-                    f"💰 *Current Price:* {ticker['lastPrice']}\n"
+                    f"🔥 *{symbol}** Crossed Above Yesterday's High!*\n"
                     f"📈 *24h Change:* {ticker['priceChangePercent']}%\n"
                     f"🎯 *Yesterday's High:* {yesterday_high}\n"
-                    f"✅ *Crossed Above Yesterday's High!*\n"
-                    f"📊 *RSI(1H):* {rsi} ({rsi_status})\n"
-                    f"⏰ *Time:* {datetime.now(timezone.utc).strftime('%H:%M:%S UTC')}"
                 )
                 
                 await send_telegram(msg)
@@ -215,3 +210,4 @@ if __name__ == "__main__":
         print("\n🛑 Bot stopped manually.")
     except Exception as e:
         print(f"💥 Critical error: {e}")
+
