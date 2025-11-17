@@ -178,7 +178,6 @@ async def job():
                 msg = (
                     f"🔥 *{symbol}** Crossed Above Yesterday's High!*\n"
                     f"📈 *24h Change:* {ticker['priceChangePercent']}%\n"
-                    f"🎯 *Yesterday's High:* {yesterday_high}\n"
                 )
                 
                 await send_telegram(msg)
@@ -210,4 +209,5 @@ if __name__ == "__main__":
         print("\n🛑 Bot stopped manually.")
     except Exception as e:
         print(f"💥 Critical error: {e}")
+
 
