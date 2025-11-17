@@ -1,5 +1,3 @@
-
-
 import requests
 import asyncio
 import json
@@ -8,19 +6,9 @@ from datetime import datetime, timezone
 from binance.client import Client
 from binance.enums import HistoricalKlinesType
 from telegram import Bot
-
-# # ===== STARTUP VALIDATION =====
-# def validate_config():
-#     required_vars = ["npWpNsw98SrIjDSgYRSeQXuKkdZPigx4VDNTjNH1NleR61nADQnskjVKxq9zVKw5", "XJAtZ6V5fa93VfkD5cGbPRVLCTL2LeMnqQYMxRMGYWTi5LOxxH1ZNE4zG6vtC7bl", "7838823091:AAEXMGY6kQVLK6h2XZgTU63vxTPkxmkD0zs", "-1002915874071"]
-#     missing = [var for var in required_vars if not os.getenv(var)]
-#     if missing:
-#         raise EnvironmentError(f"❌ Missing environment variables: {missing}")
-
-# validate_config()
-# print("✅ All environment variables loaded.")
+import time
 
 # ===== CONFIG =====
-
 TELEGRAM_TOKEN = "7838823091:AAEXMGY6kQVLK6h2XZgTU63vxTPkxmkD0zs"
 CHAT_ID = "-1002915874071"
 
@@ -35,16 +23,16 @@ def load_seen_coins():
     """Load coins already alerted today"""
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if not os.path.exists(SEEN_COINS_FILE):
-        return set()
+        return {}
     try:
         with open(SEEN_COINS_FILE, "r") as f:
             data = json.load(f)
-            return set(data.get(today, []))
+            return data.get(today, {})
     except:
-        return set()
+        return {}
 
-def save_seen_coin(symbol):
-    """Save coin as alerted today"""
+def save_seen_coin(symbol, timestamp):
+    """Save coin as alerted today with timestamp"""
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     data = {}
     if os.path.exists(SEEN_COINS_FILE):
@@ -54,12 +42,25 @@ def save_seen_coin(symbol):
         except:
             pass
     if today not in data:
-        data[today] = []
-    if symbol not in data[today]:
-        data[today].append(symbol)
-        with open(SEEN_COINS_FILE, "w") as f:
-            json.dump(data, f)
+        data[today] = {}
+    data[today][symbol] = timestamp
+    with open(SEEN_COINS_FILE, "w") as f:
+        json.dump(data, f)
 
+def get_yesterday_high(symbol):
+    """Get yesterday's high price"""
+    try:
+        klines = client.get_historical_klines(
+            symbol, Client.KLINE_INTERVAL_1DAY, "2 days ago UTC",
+            klines_type=HistoricalKlinesType.FUTURES
+        )
+        if len(klines) < 2:
+            return 0
+        yesterday_kline = klines[-2]  # yesterday's candle
+        return float(yesterday_kline[2])  # high price
+    except Exception as e:
+        print(f"❌ Error getting yesterday's high for {symbol}: {e}")
+        return 0
 
 # ===== TELEGRAM WRAPPER =====
 async def send_telegram(msg: str):
@@ -67,75 +68,6 @@ async def send_telegram(msg: str):
         await bot.send_message(chat_id=CHAT_ID, text=msg, parse_mode="Markdown")
     except Exception as e:
         print(f"❌ Telegram send failed: {e}")
-
-
-# ===== GET VALID SYMBOLS =====
-def get_valid_symbols():
-    try:
-        info = client.futures_exchange_info()
-        symbols = [s['symbol'] for s in info['symbols'] if s['status'] == 'TRADING']
-        return set(symbols)
-    except Exception as e:
-        print(f"❌ Failed to fetch valid symbols: {e}")
-        return set()
-
-
-# ===== CALCULATE ATR(14) =====
-def calculate_atr(symbol):
-    try:
-        klines = client.get_historical_klines(
-            symbol, Client.KLINE_INTERVAL_1DAY, "15 days ago UTC",
-            klines_type=HistoricalKlinesType.FUTURES
-        )
-        if len(klines) < 14:
-            return 0
-
-        tr_sum = 0
-        for i in range(1, 15):
-            high = float(klines[i][2])
-            low = float(klines[i][3])
-            prev_close = float(klines[i-1][4])
-            tr = max(high - low, abs(high - prev_close), abs(low - prev_close))
-            tr_sum += tr
-
-        return round(tr_sum / 14, 4)
-    except Exception as e:
-        print(f"❌ ATR calc failed for {symbol}: {e}")
-        return 0
-
-
-# ===== CHECK DAILY BREAKOUT CONFIRMATION =====
-def check_atr_breakout_confirmation(symbol):
-    """
-    Returns True only if:
-    - Today's close >= Yesterday's High + ATR(14)
-    """
-    try:
-        klines = client.get_historical_klines(
-            symbol, Client.KLINE_INTERVAL_1DAY, "2 days ago UTC",
-            klines_type=HistoricalKlinesType.FUTURES
-        )
-        if len(klines) < 2:
-            return False, 0, 0
-
-        prev_candle = klines[-2]  # yesterday
-        today_candle = klines[-1]  # today
-
-        prev_high = float(prev_candle[2])
-        today_close = float(today_candle[4])
-
-        atr = calculate_atr(symbol)
-        breakout_level = prev_high + atr
-
-        confirmed = today_close >= breakout_level
-        change_from_high = ((today_close - prev_high) / prev_high) * 100
-
-        return confirmed, round(change_from_high, 2), atr
-
-    except Exception as e:
-        print(f"❌ Error checking breakout: {e}")
-        return False, 0, 0
-
 
 # ===== CALCULATE RSI(14) on 1H =====
 def calculate_rsi(symbol):
@@ -170,12 +102,21 @@ def calculate_rsi(symbol):
         print(f"❌ RSI calc failed: {e}")
         return 0
 
+# ===== GET VALID SYMBOLS =====
+def get_valid_symbols():
+    try:
+        info = client.futures_exchange_info()
+        symbols = [s['symbol'] for s in info['symbols'] if s['status'] == 'TRADING']
+        return set(symbols)
+    except Exception as e:
+        print(f"❌ Failed to fetch valid symbols: {e}")
+        return set()
 
 # ===== MAIN SIGNAL JOB =====
 async def job():
-    print("🔄 Checking for confirmed daily breakout signals...")
-
-    # seen_coins = load_seen_coins()  # 🔴 DISABLED: Allow repeated alerts for same coin
+    print("🔄 Checking for real-time daily breakout signals...")
+    
+    seen_coins = load_seen_coins()
     valid_symbols = get_valid_symbols()
     if not valid_symbols:
         print("❌ No valid symbols fetched. Skipping.")
@@ -192,7 +133,7 @@ async def job():
             price = float(t["lastPrice"])
             symbol = t["symbol"]
 
-            if volume < 1_000_000:  # $10M+
+            if volume < 1_000_000:  # $1M+
                 continue
             if price < 0.000001:
                 continue
@@ -202,67 +143,69 @@ async def job():
             filtered_pairs.append(t)
 
         # Sort by 24h change
-        top_20 = sorted(filtered_pairs, key=lambda x: float(x["priceChangePercent"]), reverse=True)[:30]
+        top_50 = sorted(filtered_pairs, key=lambda x: float(x["priceChangePercent"]), reverse=True)[:50]
 
-        print(f"✅ Scanning {len(top_20)} high-volume gainers for confirmed breakouts...")
+        print(f"✅ Scanning {len(top_50)} high-volume pairs for real-time breakouts...")
 
         alert_count = 0
-        for ticker in top_20:
+        for ticker in top_50:
             symbol = ticker["symbol"]
+            current_price = float(ticker["lastPrice"])
 
-            # if symbol in seen_coins:  # 🔴 REMOVED: No more daily blocking
-            #     continue
+            # Skip if already alerted today
+            if symbol in seen_coins:
+                continue
 
-            # 🔍 Step 1: Check breakout confirmation
-            confirmed, change_from_high, atr = check_atr_breakout_confirmation(symbol)
-            if not confirmed:
-                continue  # Skip if no confirmed breakout
+            # Get yesterday's high
+            yesterday_high = get_yesterday_high(symbol)
+            if yesterday_high == 0:
+                continue
 
-            # 🔍 Step 2: Get RSI
-            rsi = calculate_rsi(symbol)
+            # Check if current price crosses above yesterday's high
+            if current_price > yesterday_high:
+                # Calculate RSI
+                rsi = calculate_rsi(symbol)
 
-            # 📊 RSI Status
-            if rsi < 30:
-                rsi_status = "🟢 Oversold"
-            elif rsi > 70:
-                rsi_status = "🔴 Overbought"
-            else:
-                rsi_status = "⚪ Neutral"
+                # RSI Status
+                if rsi < 30:
+                    rsi_status = "🟢 Oversold"
+                elif rsi > 70:
+                    rsi_status = "🔴 Overbought"
+                else:
+                    rsi_status = "⚪ Neutral"
 
-            # ✅ Send only if passed all filters
-            msg = (
-                f"🚀 *DAILY BREAKOUT*\n\n"
-                f"🔥 *{symbol}*\n"
-                f"💰 *Price:* {ticker['lastPrice']}\n"
-                f"📈 *24h Change:* {ticker['priceChangePercent']}%\n"
-                f"🎯 *Close vs Prev High:* +{change_from_high:.2f}%\n"
-                f"📏 *ATR(14):* {atr}\n"
-                f"✅ *Breakout Level:* `{round(float(ticker['lastPrice']) - atr, 8)}` + ATR\n"
-                f"📊 *RSI(1H):* {rsi} ({rsi_status})"
-            )
-            await send_telegram(msg)
-            # save_seen_coin(symbol)  # 🔴 REMOVED: No tracking anymore
-            alert_count += 1
-            await asyncio.sleep(1)  # Rate limit
+                # Send alert immediately
+                msg = (
+                    f"🚀 *REAL-TIME DAILY BREAKOUT*\n\n"
+                    f"🔥 *{symbol}*\n"
+                    f"💰 *Current Price:* {ticker['lastPrice']}\n"
+                    f"📈 *24h Change:* {ticker['priceChangePercent']}%\n"
+                    f"🎯 *Yesterday's High:* {yesterday_high}\n"
+                    f"✅ *Crossed Above Yesterday's High!*\n"
+                    f"📊 *RSI(1H):* {rsi} ({rsi_status})\n"
+                    f"⏰ *Time:* {datetime.now(timezone.utc).strftime('%H:%M:%S UTC')}"
+                )
+                
+                await send_telegram(msg)
+                timestamp = datetime.now(timezone.utc).isoformat()
+                save_seen_coin(symbol, timestamp)
+                alert_count += 1
+                print(f"✅ Alert sent for {symbol} at {timestamp}")
 
-        print(f"✅ Sent {alert_count} breakout alerts.")
+        if alert_count > 0:
+            print(f"✅ Sent {alert_count} real-time breakout alerts.")
 
     except Exception as e:
         print(f"❌ Error in job: {e}")
 
-
 # ===== SCHEDULER LOOP =====
 async def main_loop():
-    print("🚀 Binance Breakout Bot Started (Daily Confirmed Signals Only)")
+    print("🚀 Binance Real-Time Breakout Bot Started")
+    print("🔍 Scanning for coins crossing above yesterday's high in real-time")
 
-    # Run immediately first time
-    await job()
-
-    # Run every 15 minutes
     while True:
-        await asyncio.sleep(60 * 15)  # Wait 15 mins
         await job()
-
+        await asyncio.sleep(30)  # Check every 30 seconds for real-time detection
 
 # ===== START BOT =====
 if __name__ == "__main__":
@@ -272,11 +215,3 @@ if __name__ == "__main__":
         print("\n🛑 Bot stopped manually.")
     except Exception as e:
         print(f"💥 Critical error: {e}")
-
-
-
-
-
-
-
-
