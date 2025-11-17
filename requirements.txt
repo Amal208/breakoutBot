@@ -1,4 +1,4 @@
-requests
-pandas
-python-binance
-python-telegram-bot
+python-binance==1.0.18
+python-telegram-bot==20.7
+requests==2.31.0
+asyncio
